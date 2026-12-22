@@ -1,5 +1,7 @@
 # MetaCubeXD SOCKS Gateway 部署指南
 
+原生 Windows 后台运行和规则分流请参阅 [Windows 分流指南](windows-routing.zh-CN.md)。本页继续说明 Linux 容器部署。容器使用分流时，将独立规则文件放到 `/data/routing-rules.yaml` 并准备地理数据；不要编辑自动生成的 `active.yaml`。
+
 本指南适用于装有 OpenSSL 的 Linux 主机、Docker Engine 和 Docker Compose
 v2。服务使用 host 网络：Web 固定监听 `127.0.0.1:8080`，Mihomo Controller 固定监听
 `127.0.0.1:9090`，已启用的 SOCKS 端口监听 `10001`–`10010/tcp`。

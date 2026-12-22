@@ -147,7 +147,7 @@ async function setup(options?: {
   fetchImpl?: typeof fetch
   verifyListener?: (
     port: number,
-    credential: Pick<StoredGatewayCredential, 'username' | 'password'>,
+    credential?: Pick<StoredGatewayCredential, 'username' | 'password'>,
   ) => Promise<boolean>
   audit?: string
 }) {
@@ -294,10 +294,10 @@ describe('gatewayManager.status', () => {
     const verifyListener = vi.fn(
       async (
         port: number,
-        credential: Pick<StoredGatewayCredential, 'username' | 'password'>,
+        credential?: Pick<StoredGatewayCredential, 'username' | 'password'>,
       ) => {
-        expect(credential.username).toBe(`listener-user-${port - 10_000}`)
-        expect(credential.password).toBe(
+        expect(credential?.username).toBe(`listener-user-${port - 10_000}`)
+        expect(credential?.password).toBe(
           `listener-password-canary-${port - 10_000}`,
         )
         if (port === 10_004) {

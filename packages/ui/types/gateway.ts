@@ -12,6 +12,8 @@ export interface GatewayPort {
   enabled: boolean
   credentialIds: string[]
   hops: GatewayHop[]
+  routeMode?: 'chain' | 'rules'
+  authMode?: 'password' | 'none'
 }
 
 export interface GatewayNode {

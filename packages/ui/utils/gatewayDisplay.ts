@@ -1,6 +1,13 @@
 import { controlErrorMessage } from './controlError'
 
 const gatewayMessages: Readonly<Record<string, string>> = {
+  'invalid routing rules file':
+    '无法读取规则文件或内容无效，请检查数据目录中的 routing-rules.yaml；当前有效配置已保留。',
+  'invalid routing mode': '出站方式无效。',
+  'routing entry cannot contain hops': '规则分流入口不能同时配置固定链路。',
+  'routing rules cannot reference a rule-routing entry':
+    '规则出口必须是固定链路端口，不能引用自身或其他规则入口。',
+  'routing rules are required': '请先在数据目录准备 routing-rules.yaml。',
   'gateway bootstrap is required before mutations':
     '网关尚未初始化，暂时不能修改配置。',
   'gateway port is fixed at 10001': 'SOCKS 端口号固定，不能修改。',

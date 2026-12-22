@@ -99,6 +99,8 @@ mutation as failed.
 - Lead with slot and fixed port, then health, account/Hop summary, active route
   and edit action.
 - Keep one-hop/two-hop and manual/auto/failover choices explicit.
+- Show fixed-chain/rule-routing choice in the port editor. Rule entries show
+  file editing/reapply guidance instead of Hop controls; no additional page.
 - Poll read-only status at five-second intervals, prevent overlapping requests
   and clear the timer when the page unmounts.
 
@@ -141,3 +143,5 @@ mutation as failed.
 - raw internal error text or secret-bearing diagnostics;
 - ornamental charts that do not help operate a Port Slot;
 - automatic route or Hop-count changes hidden from the operator.
+
+- Show the port authentication selector before credential binding. Anonymous mode replaces the account list with a short explanation of access scope and retained bindings; the port summary labels anonymous access explicitly.

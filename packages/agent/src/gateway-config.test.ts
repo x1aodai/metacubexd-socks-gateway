@@ -96,6 +96,20 @@ function rendered(base: string, state: GatewayStateV2) {
   return parse(generateGatewayConfig(base, state)) as Record<string, unknown>
 }
 
+it('requires explicit opt-in for anonymous listeners and keeps other listeners authenticated', () => {
+  const { state } = tenPortState()
+  state.ports[0]!.authMode = 'none'
+  const config = parse(generateGatewayConfig('', state))
+  expect(config.listeners[0].users).toEqual([])
+  expect(config.listeners[1].users).toEqual([{ username: 'bob', password: 'bob-password' }])
+  state.ports[0]!.credentialIds = []
+  expect(() => generateGatewayConfig('', state)).not.toThrow()
+  state.ports[0]!.authMode = 'password'
+  expect(() => generateGatewayConfig('', state)).toThrow(/credential/)
+  state.ports[0]!.authMode = 'invalid' as 'none'
+  expect(() => generateGatewayConfig('', state)).toThrow(/authentication mode/)
+})
+
 const modeTypes: Record<GatewayMode, string> = {
   manual: 'select',
   auto: 'url-test',
@@ -133,7 +147,25 @@ function portObjects(config: Record<string, unknown>, port: number) {
 }
 
 describe('gateway config generator', () => {
-  it('generates ten isolated authenticated listeners and all three group modes', () => {
+  it('keeps enabled imported nodes probeable before any listener is enabled', () => {
+    const state = createInitialGatewayStateV2()
+    const enabled = storedNode(proxy('imported', 1080))
+    const disabled = storedNode(proxy('disabled', 1081), false)
+    state.nodeSources.manual = {
+      nodes: [enabled, disabled],
+      excludedNodeIds: [],
+    }
+    const config = rendered('{}', state)
+
+    expect(config.proxies).toEqual([
+      expect.objectContaining({ name: `GW-NODE-${enabled.id}` }),
+    ])
+    expect(config.listeners).toEqual([])
+    expect(config['proxy-groups']).toEqual([])
+    expect(config.rules).toEqual(['MATCH,REJECT'])
+  })
+
+  it('generates ten isolated authenticated mixed listeners and all three group modes', () => {
     const { state, nodes } = tenPortState()
     const config = rendered('{}', state)
     const listeners = config.listeners as Array<Record<string, unknown>>
@@ -141,12 +173,13 @@ describe('gateway config generator', () => {
     const proxies = config.proxies as Array<Record<string, unknown>>
 
     expect(listeners).toHaveLength(10)
+    for (const listener of listeners) expect(listener.type).toBe('mixed')
     expect(listeners.map(({ name }) => name)).toEqual(
       state.ports.map(({ port }) => `gateway-socks-${port}`),
     )
     expect(listeners[0]).toEqual({
       name: 'gateway-socks-10001',
-      type: 'socks',
+      type: 'mixed',
       listen: '0.0.0.0',
       port: 10001,
       udp: false,
@@ -177,6 +210,37 @@ describe('gateway config generator', () => {
       ),
       'MATCH,REJECT',
     ])
+  })
+
+  it('checks automatic candidates every minute even while idle without changing other modes', () => {
+    const { state, nodes } = tenPortState()
+    onlyFirstPorts(state, 3)
+    state.ports[1]!.hops[0]!.mode = 'failover'
+    state.ports[2]!.hops[0]!.mode = 'auto'
+    const config = rendered('{}', state)
+    const groups = config['proxy-groups'] as Array<Record<string, unknown>>
+
+    expect(groups[0]).toEqual({
+      name: 'GW-10001-H1',
+      type: 'select',
+      proxies: [`GW-NODE-${nodes[0]!.id}`, 'REJECT'],
+    })
+    expect(groups[1]).toEqual({
+      name: 'GW-10002-H1',
+      type: 'fallback',
+      proxies: [...nodes.map(({ id }) => `GW-NODE-${id}`), 'REJECT'],
+      url: 'https://www.gstatic.com/generate_204',
+      interval: 60,
+    })
+    expect(groups[2]).toEqual({
+      name: 'GW-10003-H1',
+      type: 'url-test',
+      proxies: [...nodes.map(({ id }) => `GW-NODE-${id}`), 'REJECT'],
+      url: 'https://www.gstatic.com/generate_204',
+      interval: 60,
+      lazy: false,
+      tolerance: 50,
+    })
   })
 
   it('does not generate a listener or group for a disabled port', () => {
@@ -289,7 +353,7 @@ rules:
     const derivedNode = proxies.find(({ name }) => name === derivedName)
     const { name: _name, udp: _udp, ...connection } = landing.proxy
 
-    expect(proxies).toHaveLength(2)
+    expect(proxies).toHaveLength(nodes.length + 1)
     expect(globalNode).not.toHaveProperty('dialer-proxy')
     expect(derivedNode).toEqual({
       ...connection,

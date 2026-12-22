@@ -273,12 +273,11 @@ export function createSupervisor(
 
     await injectClashConfig()
 
-    const proc = spawn(binaryPath, [
-      '-d',
-      opts.homeDir,
-      '-f',
-      opts.activeConfigPath,
-    ])
+    const proc = spawn(
+      binaryPath,
+      ['-d', opts.homeDir, '-f', opts.activeConfigPath],
+      { windowsHide: true },
+    )
     child = proc
     setState({ pid: proc.pid ?? undefined, startedAt: now() })
 
@@ -371,13 +370,11 @@ export function createSupervisor(
     },
     async validate(configPath) {
       return new Promise((resolve) => {
-        const proc = spawn(binaryPath, [
-          '-t',
-          '-d',
-          opts.homeDir,
-          '-f',
-          configPath,
-        ])
+        const proc = spawn(
+          binaryPath,
+          ['-t', '-d', opts.homeDir, '-f', configPath],
+          { windowsHide: true },
+        )
         let out = ''
         proc.stdout?.on('data', (c: Buffer) => (out += c.toString()))
         proc.stderr?.on('data', (c: Buffer) => (out += c.toString()))

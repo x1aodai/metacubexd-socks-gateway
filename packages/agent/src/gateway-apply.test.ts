@@ -1,7 +1,14 @@
 import type { GatewayManager } from './gateway'
 import type { GatewayStateV1, GatewayStateV2 } from './gateway-state'
 import type { KernelState, MihomoSupervisor } from './types'
-import { mkdtemp, readdir, readFile, stat, unlink } from 'node:fs/promises'
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -166,7 +173,7 @@ async function setup(
   fake = fakeSupervisor(),
   verifyListener: (
     port: number,
-    credential: { username: string; password: string },
+    credential?: { username: string; password: string },
   ) => Promise<boolean> = vi.fn(async () => true),
 ) {
   const dataDir = await mkdtemp(join(tmpdir(), 'mcxd-gateway-apply-'))
@@ -209,7 +216,86 @@ async function revisionFiles(dataDir: string): Promise<string[]> {
   }
 }
 
+function sourceNodes(state: GatewayStateV2, sourceId = 'manual') {
+  return state.nodeSources[sourceId]!.nodes.map(({ id, proxy }) => ({
+    id,
+    originalName: proxy.name,
+    proxy,
+  }))
+}
+
 describe('transactional gateway apply and bootstrap', () => {
+  it('persists anonymous mode, probes without credentials and survives account removal', async () => {
+    const context = await setup(validV2(1))
+    const { manager, dataDir, fake } = context
+    await manager.bootstrap()
+    await manager.updatePort(1, { authMode: 'none', credentialIds: [] })
+    expect(context.verifyListener).toHaveBeenLastCalledWith(10001, undefined)
+    for (const credential of await manager.listCredentials())
+      await manager.deleteCredential(credential.id)
+    expect((await manager.listPorts())[0]).toMatchObject({ enabled: true, authMode: 'none' })
+    const restarted = createGatewayManager({
+      dataDir,
+      activeConfigPath: context.activeConfigPath,
+      masterKey: MASTER_KEY,
+      controllerUrl: '127.0.0.1:9090',
+      fetch: context.controllerFetch,
+      verifyListener: context.verifyListener,
+    })
+    restarted.bindSupervisor(fake.supervisor)
+    await restarted.bootstrap()
+    expect((await restarted.status()).listeners[0]).toMatchObject({ reachable: true, health: 'healthy' })
+    await expect(restarted.updatePort(1, { authMode: 'password', enabled: true })).rejects.toThrow(/credential/)
+    expect(((await readState(dataDir)) as GatewayStateV2).ports[0]!.authMode).toBe('none')
+  })
+  it('loads rule files explicitly, preserves last-good rules across mutations and boot, and rolls back invalid updates', async () => {
+    const context = await setup(validV2(3))
+    const { manager, dataDir, fake } = context
+    const path = join(dataDir, 'routing-rules.yaml')
+    const first =
+      'version: 1\ndefault: 10003\nrules: [{type: DOMAIN, value: ai.example, target: 10002}]\n'
+    await writeFile(path, first)
+    await manager.bootstrap()
+    await manager.updatePort(1, { routeMode: 'rules', hops: [] })
+    const before = await manager.overlayConfig('')
+    expect(parse(before).rules[0]).toContain('ai.example')
+
+    await writeFile(path, 'invalid: [')
+    await expect(manager.reapply()).rejects.toThrow('routing rules file')
+    expect(await manager.overlayConfig('')).toBe(before)
+    await manager.updatePort(2, { enabled: false })
+    expect(parse(await manager.overlayConfig('')).rules[0]).toMatch(/,REJECT$/)
+
+    const restarted = createGatewayManager({
+      dataDir,
+      activeConfigPath: context.activeConfigPath,
+      masterKey: MASTER_KEY,
+      controllerUrl: '127.0.0.1:9090',
+      fetch: context.controllerFetch,
+      verifyListener: context.verifyListener,
+    })
+    restarted.bindSupervisor(fake.supervisor)
+    await restarted.bootstrap()
+    expect(parse(await restarted.overlayConfig('')).rules[0]).toContain(
+      'ai.example',
+    )
+
+    await writeFile(path, first.replace('ai.example', 'new.example'))
+    fake.validate.mockResolvedValueOnce({ valid: false, message: 'rejected' })
+    await expect(restarted.reapply()).rejects.toThrow()
+    expect(parse(await restarted.overlayConfig('')).rules[0]).toContain(
+      'ai.example',
+    )
+    await restarted.reapply()
+    expect(parse(await restarted.overlayConfig('')).rules[0]).toContain(
+      'new.example',
+    )
+    expect(
+      ((await readState(dataDir)) as GatewayStateV2).routingRules?.rules[0]
+        ?.value,
+    ).toBe('new.example')
+  })
+
   it('migrates v1 once, preserves an exact 0600 backup, and starts through pending v2', async () => {
     const state = validV1()
     let manager: GatewayManager
@@ -354,7 +440,7 @@ describe('transactional gateway apply and bootstrap', () => {
     const verifyListener = vi.fn(
       async (
         _port: number,
-        _credential: { username: string; password: string },
+        _credential?: { username: string; password: string },
       ) => true,
     )
     const context = await setup(validV2(10), fakeSupervisor(), verifyListener)
@@ -532,6 +618,150 @@ describe('transactional gateway apply and bootstrap', () => {
       (await context.manager.listCredentials()).map(({ username }) => username),
     ).toEqual(['alice', 'bob', 'dave'])
     expect(fake.restart).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['single', 'batch'] as const)(
+    'keeps a healthy kernel and its history on unchanged %s subscription sync',
+    async (sync) => {
+      const state = validV2(1)
+      const context = await setup(state)
+      await context.manager.bootstrap()
+      const before = (await readState(context.dataDir)) as GatewayStateV2
+      // The real supervisor adds these fields before every kernel spawn.
+      const active = `external-controller: 127.0.0.1:9090\nsecret: secret\n${await readFile(context.activeConfigPath, 'utf8')}`
+      await writeFile(context.activeConfigPath, active)
+      const sources = { sourceId: 'manual', nodes: sourceNodes(state) }
+
+      if (sync === 'single')
+        await context.manager.replaceNodeSource(
+          sources.sourceId,
+          sources.nodes,
+          'subscription.sync',
+        )
+      else
+        await context.manager.replaceNodeSources([sources], 'subscription.sync')
+
+      const after = (await readState(context.dataDir)) as GatewayStateV2
+      expect(context.fake.restart).not.toHaveBeenCalled()
+      expect(context.fake.validate).toHaveBeenCalledOnce()
+      expect(after.revisions).toEqual(before.revisions)
+      expect(after.lastAppliedAt).toBe(before.lastAppliedAt)
+      expect(await readFile(context.activeConfigPath, 'utf8')).toBe(active)
+      const audit = JSON.parse(
+        (await readFile(join(context.dataDir, 'audit.jsonl'), 'utf8'))
+          .trim().split('\n').at(-1)!,
+      )
+      expect(audit).toMatchObject({ action: 'subscription.sync', result: 'success' })
+      expect(JSON.parse(audit.detail)).toMatchObject({ kernelRestarted: false })
+    },
+  )
+
+  it('persists subscription node renames without restarting unchanged connections', async () => {
+    const state = validV2(1)
+    const context = await setup(state)
+    await context.manager.bootstrap()
+    const active = await readFile(context.activeConfigPath)
+    const nodes = sourceNodes(state)
+    nodes[0]!.proxy = { ...nodes[0]!.proxy, name: 'renamed upstream' }
+    nodes[0]!.originalName = nodes[0]!.proxy.name
+
+    await context.manager.replaceNodeSource('manual', nodes, 'subscription.sync')
+
+    expect(context.fake.restart).not.toHaveBeenCalled()
+    expect(await readFile(context.activeConfigPath)).toEqual(active)
+    expect((await context.manager.listNodes())[0]?.name).toBe('renamed upstream')
+    expect(((await readState(context.dataDir)) as GatewayStateV2)
+      .nodeSources.manual!.nodes[0]!.proxy.name).toBe('renamed upstream')
+  })
+
+  it('still applies changed connection parameters from a subscription', async () => {
+    const state = validV2(1)
+    const proxy = { ...state.nodeSources.manual!.nodes[0]!.proxy, server: '203.0.113.20' }
+    state.nodeSources['subscription:extra'] = {
+      nodes: [{ id: stableNodeId(proxy), enabled: true, proxy }],
+      excludedNodeIds: [],
+    }
+    const context = await setup(state)
+    await context.manager.bootstrap()
+    const nodes = sourceNodes(state, 'subscription:extra')
+    nodes[0]!.proxy = { ...nodes[0]!.proxy, password: 'updated-password' }
+    nodes[0]!.id = stableNodeId(nodes[0]!.proxy)
+
+    await context.manager.replaceNodeSource('subscription:extra', nodes, 'subscription.sync')
+
+    expect(context.fake.restart).toHaveBeenCalledOnce()
+    expect(context.fake.validate).toHaveBeenCalledTimes(2)
+    const after = (await readState(context.dataDir)) as GatewayStateV2
+    expect(after.nodeSources['subscription:extra']!.nodes[0]!.proxy.password)
+      .toBe('updated-password')
+    expect(after.revisions[0]?.reason).toBe('subscription.sync')
+  })
+
+  it('restarts an unchanged subscription when the kernel is stopped', async () => {
+    const state = validV2(1)
+    const context = await setup(state)
+    await context.manager.bootstrap()
+    await context.fake.supervisor.stop()
+
+    await context.manager.replaceNodeSource('manual', sourceNodes(state), 'subscription.sync')
+
+    expect(context.fake.restart).toHaveBeenCalledOnce()
+  })
+
+  it('restarts an unchanged subscription when the running kernel fails verification', async () => {
+    const state = validV2(1)
+    const context = await setup(state)
+    await context.manager.bootstrap()
+    for (let attempt = 0; attempt < 20; attempt++)
+      context.controllerFetch.mockResolvedValueOnce(new Response('{}', { status: 503 }))
+
+    await context.manager.replaceNodeSource('manual', sourceNodes(state), 'subscription.sync')
+
+    expect(context.fake.restart).toHaveBeenCalledOnce()
+    expect(context.fake.validate).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['altered', 'malformed'] as const)(
+    'repairs %s active config instead of treating it as unchanged',
+    async (kind) => {
+      const state = validV2(1)
+      const context = await setup(state)
+      await context.manager.bootstrap()
+      const active = await readFile(context.activeConfigPath, 'utf8')
+      await writeFile(context.activeConfigPath, kind === 'altered'
+        ? active.replace('mode: rule', 'mode: global') : 'invalid: [')
+
+      await context.manager.replaceNodeSource('manual', sourceNodes(state), 'subscription.sync')
+
+      expect(context.fake.restart).toHaveBeenCalledOnce()
+      expect(await readFile(context.activeConfigPath, 'utf8')).toBe(active)
+    },
+  )
+
+  it('rolls back a failed no-restart metadata write without touching the running kernel', async () => {
+    const state = validV2(1)
+    const context = await setup(state)
+    await context.manager.bootstrap()
+    const original = await readFile(join(context.dataDir, 'gateway.enc'))
+    const originalAtomicWrite = secureStore.atomicWrite
+    let failOnce = true
+    const writeSpy = vi.spyOn(secureStore, 'atomicWrite').mockImplementation(async (path, data, mode) => {
+      if (String(path).endsWith('gateway.enc') && failOnce) {
+        failOnce = false
+        throw new Error('metadata write failed')
+      }
+      await originalAtomicWrite(path, data, mode)
+    })
+    try {
+      await expect(context.manager.replaceNodeSource('manual', sourceNodes(state), 'subscription.sync'))
+        .rejects.toThrow('metadata write failed')
+    } finally {
+      writeSpy.mockRestore()
+    }
+
+    expect(context.fake.restart).not.toHaveBeenCalled()
+    expect(await readFile(join(context.dataDir, 'gateway.enc'))).toEqual(original)
+    expect((await readState(context.dataDir)).revisions).toEqual(state.revisions)
   })
 
   it('reapplies a cloned current v2 state through the complete apply flow without changing business semantics', async () => {

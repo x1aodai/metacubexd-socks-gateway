@@ -292,7 +292,7 @@ onMounted(() => void loadSystem())
           <div>
             <h2 class="text-lg font-black text-slate-950">维护操作</h2>
             <p class="mt-1 text-sm text-slate-600">
-              重新应用只使用已保存配置，不会改变端口或节点选择。
+              重新应用保留端口和节点选择，并读取规则分流文件；校验失败时保留当前有效配置。
             </p>
           </div>
           <div class="flex flex-wrap gap-2">

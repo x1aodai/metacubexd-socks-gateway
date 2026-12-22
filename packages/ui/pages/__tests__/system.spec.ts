@@ -81,7 +81,8 @@ describe('system page', () => {
     expect(wrapper.text()).toContain('10010')
     expect(wrapper.text()).toContain('端口配置更新')
     expect(wrapper.text()).not.toContain('port.update')
-    expect(wrapper.text()).not.toMatch(/日志|规则|代理组|YAML|审计中心/)
+    expect(wrapper.text()).not.toMatch(/日志|规则编辑器|代理组|YAML|审计中心/)
+    expect(wrapper.text()).toContain('读取规则分流文件')
   })
 
   it('reapplies saved state and refreshes all subscriptions with inline results', async () => {

@@ -66,7 +66,7 @@ pnpm --filter @metacubexd/ui exec playwright install chromium
 - Keep ports `10001`–`10010`, Web `127.0.0.1:8080` and Controller
   `127.0.0.1:9090` fixed. Never add a public path to the Controller.
 - Preserve TCP-only authenticated SOCKS, disabled UDP/IPv6 and fail-closed
-  routing without `DIRECT`.
+  routing. `DIRECT` is allowed only as an explicit rule target, never as fallback.
 - Keep every gateway mutation transactional. Do not persist a candidate until
   runtime and listener verification pass.
 - Keep the four Web pages and Chinese-only operator vocabulary synchronized

@@ -77,6 +77,18 @@ the first Hop. The same stable Node cannot occupy consecutive Hops.
 **Fail closed**: when a route has no usable candidate, traffic is rejected.
 `DIRECT` is never a generated fallback.
 
+**Rule-routing entry**: a Port Slot with `routeMode: rules` and no Hops. It
+applies the committed ordered policy from `routing-rules.yaml`, scoped by its
+listener name. Targets are explicit `DIRECT`/`REJECT` or another chain Port's
+final group. Disabled exits map to `REJECT`; rule entries cannot reference rule
+entries. Existing states without routeMode remain chain routes. Reapply reads
+the editable file transactionally; boot and other mutations use the last-good
+policy persisted in encrypted state. All rule entries share this policy.
+
+**Windows startup**: a native Node/Mihomo installation with a SYSTEM boot task,
+hidden processes, administrator-owned executable files and private operator
+data. Web and Controller keep their loopback-only bindings.
+
 ## State and operations
 
 **Candidate State**: an in-memory copy produced for a requested mutation. It

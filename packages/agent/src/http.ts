@@ -160,6 +160,8 @@ function publicGatewayPort(port: GatewayPort): GatewayPort {
     id: port.id,
     port: port.port,
     enabled: port.enabled,
+    ...(port.routeMode === undefined ? {} : { routeMode: port.routeMode }),
+    ...(port.authMode === undefined ? {} : { authMode: port.authMode }),
     credentialIds: [...port.credentialIds],
     hops: port.hops.map((hop) => ({
       mode: hop.mode,
@@ -365,6 +367,11 @@ function publicImportPreview(
 }
 
 const PUBLIC_GATEWAY_ERROR_MESSAGES = new Set([
+  'invalid routing rules file',
+  'invalid routing mode',
+  'routing entry cannot contain hops',
+  'routing rules cannot reference a rule-routing entry',
+  'routing rules are required',
   'gateway bootstrap is required before mutations',
   'gateway port is fixed at 10001',
   'UDP is not supported by the gateway',
@@ -457,14 +464,30 @@ export function createControlRouter(deps: ControlRouterDeps): App {
           'enabled',
           'credentialIds',
           'hops',
+          'routeMode',
+          'authMode',
         ])
         const enabled = optionalBoolean(body, 'enabled')
         const credentialIds = optionalStringArray(body, 'credentialIds')
         const hops = optionalHops(body)
-        const input = {
+        const routeMode = optionalString(body, 'routeMode')
+        const authMode = optionalString(body, 'authMode')
+        if (authMode !== undefined && authMode !== 'password' && authMode !== 'none')
+          return invalidGatewayBody()
+        if (
+          routeMode !== undefined &&
+          routeMode !== 'chain' &&
+          routeMode !== 'rules'
+        )
+          return invalidGatewayBody()
+        const input: Partial<
+          Pick<GatewayPort, 'enabled' | 'credentialIds' | 'hops' | 'routeMode' | 'authMode'>
+        > = {
           ...(enabled === undefined ? {} : { enabled }),
           ...(credentialIds === undefined ? {} : { credentialIds }),
           ...(hops === undefined ? {} : { hops }),
+          ...(routeMode === undefined ? {} : { routeMode }),
+          ...(authMode === undefined ? {} : { authMode }),
         }
         return publicGatewayPort(
           await gateway.updatePort(gatewayPortId(event), input),

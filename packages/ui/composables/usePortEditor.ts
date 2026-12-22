@@ -1,13 +1,18 @@
 import type { GatewayHop, GatewayPort } from '~/types/gateway'
 import { computed, ref } from 'vue'
 
-export type PortDraft = Pick<GatewayPort, 'enabled' | 'credentialIds' | 'hops'>
+export type PortDraft = Pick<
+  GatewayPort,
+  'enabled' | 'credentialIds' | 'hops' | 'routeMode' | 'authMode'
+>
 
 function clonePortDraft(source: PortDraft): PortDraft {
   return {
     enabled: source.enabled,
     credentialIds: [...source.credentialIds],
     hops: previewGatewayChain(source),
+    ...(source.routeMode ? { routeMode: source.routeMode } : {}),
+    ...(source.authMode ? { authMode: source.authMode } : {}),
   }
 }
 
@@ -21,8 +26,9 @@ export function previewGatewayChain(source: PortDraft): GatewayHop[] {
 export function validatePortDraft(source: PortDraft): string[] {
   const errors: string[] = []
 
-  if (source.enabled && source.credentialIds.length === 0)
+  if (source.enabled && source.authMode !== 'none' && source.credentialIds.length === 0)
     errors.push('启用端口至少绑定一个账号')
+  if (source.routeMode === 'rules') return errors
   if (source.hops.length > 2) errors.push('端口最多只能配置两跳')
   else if (source.enabled && source.hops.length === 0)
     errors.push('启用端口必须配置一到两跳')

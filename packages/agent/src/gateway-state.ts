@@ -1,4 +1,6 @@
+import type { RoutingRules } from './gateway-routing'
 import type { MihomoProxy } from './subscription/types'
+import { validateRoutingReferences } from './gateway-routing'
 import { stableNodeId } from './subscription/parse'
 
 export const GATEWAY_PORTS = [
@@ -18,6 +20,8 @@ export interface GatewayPort {
   enabled: boolean
   credentialIds: string[]
   hops: GatewayHop[]
+  routeMode?: 'chain' | 'rules'
+  authMode?: 'password' | 'none'
 }
 
 export interface StoredGatewayCredential {
@@ -71,6 +75,7 @@ export interface GatewayStateV2 {
   revisions: StoredGatewayRevision[]
   lastAppliedAt?: number
   lastError?: string
+  routingRules?: RoutingRules
 }
 
 export function createInitialGatewayStateV2(): GatewayStateV2 {
@@ -135,6 +140,8 @@ export function validateGatewayStateV2(state: GatewayStateV2): void {
       throw new Error(
         `gateway port slot ${index + 1} must use fixed port ${expectedPort}`,
       )
+    if (port.authMode !== undefined && !['password', 'none'].includes(port.authMode))
+      throw new Error('invalid authentication mode')
     if (!Array.isArray(port.credentialIds))
       throw new Error(`gateway port ${port.id} has invalid credentials`)
     if (new Set(port.credentialIds).size !== port.credentialIds.length)
@@ -149,7 +156,18 @@ export function validateGatewayStateV2(state: GatewayStateV2): void {
 
     if (!Array.isArray(port.hops))
       throw new Error(`gateway port ${port.id} has invalid hops`)
-    if (port.enabled && (port.hops.length < 1 || port.hops.length > 2))
+    if (
+      port.routeMode !== undefined &&
+      !['chain', 'rules'].includes(port.routeMode)
+    )
+      throw new Error('invalid routing mode')
+    if (port.routeMode === 'rules' && port.hops.length > 0)
+      throw new Error('routing entry cannot contain hops')
+    if (
+      port.enabled &&
+      port.routeMode !== 'rules' &&
+      (port.hops.length < 1 || port.hops.length > 2)
+    )
       throw new Error(
         `enabled gateway port ${port.id} requires one or two hops`,
       )
@@ -157,6 +175,7 @@ export function validateGatewayStateV2(state: GatewayStateV2): void {
       throw new Error(`gateway port ${port.id} may contain at most two hops`)
     if (
       port.enabled &&
+      port.authMode !== 'none' &&
       !port.credentialIds.some((id) => credentials.get(id)?.enabled)
     )
       throw new Error(
@@ -181,6 +200,7 @@ export function validateGatewayStateV2(state: GatewayStateV2): void {
         )
     }
   }
+  validateRoutingReferences(state)
 }
 
 export function migrateV1ToV2(state: GatewayStateV1): GatewayStateV2 {

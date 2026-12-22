@@ -39,9 +39,12 @@ const resourceErrors = computed(() => {
   const enabledNodeIds = new Set(
     props.nodes.filter((node) => node.enabled).map((node) => node.id),
   )
-  if (!draft.value.credentialIds.some((id) => enabledCredentialIds.has(id)))
+  if (draft.value.authMode !== 'none' && !draft.value.credentialIds.some((id) => enabledCredentialIds.has(id)))
     messages.push('启用端口至少绑定一个已启用账号')
-  for (const [index, hop] of draft.value.hops.entries()) {
+  for (const [index, hop] of (draft.value.routeMode === 'rules'
+    ? []
+    : draft.value.hops
+  ).entries()) {
     if (!hop.nodeIds.some((id) => enabledNodeIds.has(id)))
       messages.push(
         `${index === 0 ? '第一跳' : '第二跳'}至少选择一个已启用节点`,
@@ -91,7 +94,10 @@ function save() {
   emit('save', {
     enabled: draft.value.enabled,
     credentialIds: [...draft.value.credentialIds],
-    hops: previewGatewayChain(draft.value),
+    hops:
+      draft.value.routeMode === 'rules' ? [] : previewGatewayChain(draft.value),
+    ...(draft.value.routeMode ? { routeMode: draft.value.routeMode } : {}),
+    ...(draft.value.authMode ? { authMode: draft.value.authMode } : {}),
   })
 }
 </script>
@@ -109,7 +115,7 @@ function save() {
           端口槽位 {{ String(port.id).padStart(2, '0') }}
         </p>
         <h2 class="mt-1 text-xl font-black tracking-tight">
-          SOCKS {{ port.port }}
+          HTTP / SOCKS5 {{ port.port }}
         </h2>
         <p class="mt-1 text-sm text-slate-600">固定端口号不可修改</p>
       </div>
@@ -126,7 +132,22 @@ function save() {
       </label>
     </header>
 
-    <section aria-labelledby="port-credentials-title">
+    <label class="grid gap-2 text-sm font-bold text-slate-900">
+      连接认证
+      <select
+        data-testid="auth-mode"
+        :value="draft.authMode ?? 'password'"
+        class="rounded border border-slate-300 bg-white px-3 py-2"
+        @change="draft.authMode = ($event.target as HTMLSelectElement).value as 'password' | 'none'"
+      >
+        <option value="password">账号密码</option>
+        <option value="none">免认证</option>
+      </select>
+    </label>
+    <p v-if="draft.authMode === 'none'" class="rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+      能访问此端口的设备均可使用代理。请通过防火墙限制为可信局域网。已绑定账号会保留，切回账号密码时重新生效。
+    </p>
+    <section v-else aria-labelledby="port-credentials-title">
       <div class="flex items-end justify-between gap-4">
         <div>
           <h3
@@ -178,7 +199,33 @@ function save() {
       </div>
     </section>
 
-    <section aria-labelledby="port-route-title">
+    <label class="grid gap-2 text-sm font-bold text-slate-900">
+      出站方式
+      <select
+        data-testid="route-mode"
+        :value="draft.routeMode ?? 'chain'"
+        class="rounded border border-slate-300 bg-white px-3 py-2"
+        @change="
+          draft.routeMode = ($event.target as HTMLSelectElement).value as
+            'chain' | 'rules'
+        "
+      >
+        <option value="chain">固定链路（一跳或两跳）</option>
+        <option value="rules">规则分流（复用其他端口出口）</option>
+      </select>
+    </label>
+    <div
+      v-if="draft.routeMode === 'rules'"
+      class="rounded border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950"
+    >
+      在数据目录的 routing-rules.yaml 中维护域名、IP
+      和出口端口。首次配置时读取规则文件；后续编辑后，到“系统”点击“重新应用”。
+      <p>
+        出口停用时，对应请求会被拒绝。所有规则入口共用这份规则，不能互相作为出口。
+      </p>
+    </div>
+
+    <section v-else aria-labelledby="port-route-title">
       <div class="flex items-end justify-between gap-4">
         <div>
           <h3 id="port-route-title" class="text-sm font-black text-slate-900">
@@ -217,6 +264,7 @@ function save() {
     </section>
 
     <section
+      v-if="draft.routeMode !== 'rules'"
       data-testid="chain-preview"
       class="rounded-lg border border-amber-200 bg-amber-50 p-4"
       aria-labelledby="chain-preview-title"

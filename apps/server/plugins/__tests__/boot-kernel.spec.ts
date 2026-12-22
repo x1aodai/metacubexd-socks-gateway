@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import bootKernel from '../boot-kernel'
 
 const fakes = vi.hoisted(() => ({
+  closeDiagnostics: vi.fn(),
   supervisor: {
     dispose: vi.fn(),
   },
@@ -20,6 +21,11 @@ vi.mock('nitropack/runtime', () => ({
 
 vi.mock('../../lib/supervisor', () => ({
   getAgent: () => fakes,
+  serverEnv: () => ({ dataDir: '/data' }),
+}))
+
+vi.mock('../../lib/kernel-diagnostics', () => ({
+  recordKernelDiagnostics: () => fakes.closeDiagnostics,
 }))
 
 type CloseHook = () => void | Promise<void>
@@ -56,6 +62,7 @@ describe('boot-kernel gateway lifecycle', () => {
     vi.clearAllMocks()
     fakes.supervisor.dispose.mockResolvedValue(undefined)
     fakes.gateway.bootstrap.mockResolvedValue(undefined)
+    fakes.closeDiagnostics.mockResolvedValue(undefined)
   })
 
   it('awaits bootstrap before starting only the gateway subscription scheduler', async () => {
@@ -110,5 +117,6 @@ describe('boot-kernel gateway lifecycle', () => {
     disposeGate.resolve()
     await closing
     expect(settled).toBe(true)
+    expect(fakes.closeDiagnostics).toHaveBeenCalledOnce()
   })
 })

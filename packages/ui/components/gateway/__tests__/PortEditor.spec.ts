@@ -65,6 +65,39 @@ function port(overrides: Partial<GatewayPort> = {}): GatewayPort {
   }
 }
 
+describe('rule-routing editor', () => {
+  it('allows explicit anonymous access and restores credential requirements when switched back', async () => {
+    const wrapper = mount(PortEditor, {
+      props: { port: port({ credentialIds: [], routeMode: 'rules', hops: [] }), nodes, credentials: [] },
+    })
+    expect(wrapper.get('[data-testid="save-port"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="auth-mode"]').setValue('none')
+    expect(wrapper.get('[data-testid="save-port"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ authMode: 'none', enabled: true, credentialIds: [], hops: [] })
+    await wrapper.get('[data-testid="auth-mode"]').setValue('password')
+    expect(wrapper.get('[data-testid="save-port"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('switches to rules without requiring hops and preserves credentials', async () => {
+    const wrapper = mount(PortEditor, {
+      props: { port: port(), nodes, credentials },
+    })
+    await wrapper.get('[data-testid="route-mode"]').setValue('rules')
+    expect(wrapper.findComponent(HopEditor).exists()).toBe(false)
+    expect(wrapper.text()).toContain('routing-rules.yaml')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({
+      enabled: true,
+      credentialIds: ['credential-a'],
+      hops: [],
+      routeMode: 'rules',
+    })
+    wrapper.unmount()
+  })
+})
+
 describe('portEditor', () => {
   it('emits one complete save body and never mutates the source port', async () => {
     const source = port()

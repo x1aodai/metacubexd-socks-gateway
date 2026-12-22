@@ -31,7 +31,7 @@ export function serverEnv(): ServerEnv {
   return {
     dataDir: process.env.DATA_DIR ?? '/data',
     mihomoBin: process.env.MIHOMO_BIN ?? '/usr/local/bin/mihomo',
-    clashSecret: process.env.CLASH_SECRET ?? '',
+    clashSecret: secret('CLASH_SECRET', 'CLASH_SECRET_FILE'),
     adminPassword: secret('ADMIN_PASSWORD', 'ADMIN_PASSWORD_FILE'),
     gatewayMasterKey: secret('GATEWAY_MASTER_KEY', 'GATEWAY_MASTER_KEY_FILE'),
     sessionCookieSecure: process.env.SESSION_COOKIE_SECURE !== 'false',

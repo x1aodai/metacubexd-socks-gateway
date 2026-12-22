@@ -247,6 +247,21 @@ describe('createControlRouter — gateway API contract', () => {
     ).toBe(200)
     expect(deps.gateway.updatePort).toHaveBeenCalledWith(2, portBody)
 
+    const ruleBody = {
+      enabled: true,
+      credentialIds: ['credential-1'],
+      hops: [],
+      routeMode: 'rules',
+      authMode: 'none',
+    }
+    const ruleResponse = await request(
+      '/api/control/gateway/ports/1',
+      'PUT',
+      ruleBody,
+    )
+    expect(ruleResponse.status).toBe(200)
+    expect(await ruleResponse.json()).toMatchObject(ruleBody)
+
     expect(await (await request('/api/control/gateway/nodes')).json()).toEqual({
       items: [
         {
@@ -441,6 +456,8 @@ describe('createControlRouter — gateway API contract', () => {
     srv = await mount(deps as never)
     const cases: Array<[string, string, unknown]> = [
       ['/api/control/gateway/ports/1', 'PUT', { enabled: 'false' }],
+      ['/api/control/gateway/ports/1', 'PUT', { routeMode: 'global' }],
+      ['/api/control/gateway/ports/1', 'PUT', { authMode: 'invalid' }],
       ['/api/control/gateway/ports/1', 'PUT', { port: 10_001 }],
       ['/api/control/gateway/ports/1', 'PUT', { hops: [{ mode: 'auto' }] }],
       ['/api/control/gateway/nodes/node-1', 'PUT', { enabled: 'false' }],

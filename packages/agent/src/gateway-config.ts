@@ -1,3 +1,4 @@
+import type { RoutingTarget } from './gateway-routing'
 import type {
   GatewayMode,
   GatewayPort,
@@ -33,13 +34,11 @@ export function generateGatewayConfig(
 
   const enabledPorts = state.ports.filter(({ enabled }) => enabled)
   const nodes = collectEnabledNodes(state)
-  const firstHopNodeIds = new Set(
-    enabledPorts.flatMap((port) => port.hops[0]!.nodeIds),
-  )
   const proxies = [
-    ...[...nodes.values()]
-      .filter(({ id }) => firstHopNodeIds.has(id))
-      .map((node) => renderProxy(node, gatewayRuntimeNodeName(node.id))),
+    // The node page probes enabled imports even before a port uses them.
+    ...[...nodes.values()].map((node) =>
+      renderProxy(node, gatewayRuntimeNodeName(node.id)),
+    ),
     ...enabledPorts.flatMap((port) => renderLandingProxies(port, nodes)),
   ]
   const credentials = new Map(
@@ -48,12 +47,12 @@ export function generateGatewayConfig(
 
   const listeners = enabledPorts.map((port) => ({
     name: gatewayListenerName(port.port),
-    type: 'socks',
+    type: 'mixed',
     listen: '0.0.0.0',
     port: port.port,
     udp: false,
-    proxy: finalGroupName(port),
-    users: port.credentialIds
+    ...(port.routeMode === 'rules' ? {} : { proxy: finalGroupName(port) }),
+    users: (port.authMode === 'none' ? [] : port.credentialIds)
       .map((id) => credentials.get(id))
       .filter((credential) => credential?.enabled)
       .map((credential) => ({
@@ -72,10 +71,26 @@ export function generateGatewayConfig(
       proxies,
       'proxy-groups': groups,
       rules: [
-        ...enabledPorts.map(
-          (port) =>
-            `IN-NAME,${gatewayListenerName(port.port)},${finalGroupName(port)}`,
-        ),
+        ...enabledPorts.flatMap((port) => {
+          const incoming = `IN-NAME,${gatewayListenerName(port.port)}`
+          if (port.routeMode !== 'rules')
+            return [`${incoming},${finalGroupName(port)}`]
+          const policy = state.routingRules!
+          const target = (value: RoutingTarget): string => {
+            if (typeof value === 'string') return value
+            const exit = enabledPorts.find(
+              (candidate) => candidate.port === value,
+            )
+            return exit ? finalGroupName(exit) : 'REJECT'
+          }
+          return [
+            ...policy.rules.map(
+              (rule) =>
+                `AND,((${incoming}),(${rule.type},${rule.value})),${target(rule.target)}`,
+            ),
+            `${incoming},${target(policy.default)}`,
+          ]
+        }),
         'MATCH,REJECT',
       ],
       listeners,
@@ -163,8 +178,8 @@ function renderGroup(
   return {
     ...group,
     url: 'https://www.gstatic.com/generate_204',
-    interval: hop.mode === 'auto' ? 300 : 60,
-    ...(hop.mode === 'auto' ? { tolerance: 50 } : {}),
+    interval: 60,
+    ...(hop.mode === 'auto' ? { tolerance: 50, lazy: false } : {}),
   }
 }
 

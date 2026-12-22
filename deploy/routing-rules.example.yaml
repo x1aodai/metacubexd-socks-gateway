@@ -1,0 +1,115 @@
+# 编辑后在“系统”点击“重新应用”；从上到下首次命中生效。
+# 10001 是规则入口；10003 日常海外；10006 海外 AI 及依赖。
+# 所有规则入口共用本文件。出口必须是启用的固定链路；停用出口会拒绝对应流量。
+# 本文件不设置系统代理、TUN 或 DNS，不能单独保证 DNS/WebRTC 不泄漏。
+version: 1
+default: 10003
+rules:
+  # 微信 / QQ 固定直连：优先于 AI、地域分类和默认出口，包含各域名的子域名。
+  # qq.com 覆盖微信公众平台、QQ 邮箱/空间/登录；图片资源含腾讯共享 CDN。
+  # 域名参考：blackmatrix7/ios_rule_script 的 WeChat / Tencent 规则。
+  - { type: DOMAIN-SUFFIX, value: qq.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: imqq.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: qqmail.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: qzone.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: idqqimg.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: qpic.cn, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: qlogo.cn, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: gtimg.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: gtimg.cn, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: wechat.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: weixin.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: weixinbridge.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: servicewechat.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: wechatpay.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: tenpay.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: wechatlegal.net, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: wechatos.net, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: weixinsxy.com, target: DIRECT }
+  - { type: DOMAIN, value: apd-pcdnwxlogin.teg.tencent-cloud.net, target: DIRECT }
+
+  # 1. 固定出口检测。使用 10001 + SOCKS5 远程域名解析进行验证。
+  - { type: DOMAIN-SUFFIX, value: ip138.com, target: DIRECT }
+  - { type: DOMAIN-SUFFIX, value: ip.me, target: 10003 }
+  - { type: DOMAIN-SUFFIX, value: whoer.net, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: ipinfo.io, target: 10006 }
+
+  # 2. 自定义例外 / 插件 / MCP / 中转服务：填实际域名，不填写 URL、路径或密钥。
+  # 只覆盖经过本机网关的连接；云端插件服务器自行发起的请求不受本机控制。
+  # - { type: DOMAIN-SUFFIX, value: your-ai-endpoint.example, target: 10006 }
+
+  # 3. 海外 AI 主服务补充；分类库还包含 Cursor、Copilot、OpenRouter 等。
+  # category-ai-!cn 表示规则库分类，不代表运营公司一定来自海外。
+  - { type: DOMAIN-SUFFIX, value: openai.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: chatgpt.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: oaistatic.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: oaiusercontent.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: oaistatsig.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: anthropic.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: claude.ai, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: claude.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: claudeusercontent.com, target: 10006 }
+  - { type: DOMAIN, value: gemini.google.com, target: 10006 }
+  - { type: DOMAIN, value: aistudio.google.com, target: 10006 }
+  - { type: DOMAIN, value: generativelanguage.googleapis.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: perplexity.ai, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: x.ai, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: grok.com, target: 10006 }
+  - { type: GEOSITE, value: category-ai-!cn, target: 10006 }
+
+  # 4. 支付与登录依赖。共享服务的非 AI 访问也会走 10006。
+  # 相同出口只能减少 IP 不一致，不能保证支付成功或避免所有风控。
+  # https://docs.stripe.com/security/guide
+  # https://developer.paypal.com/sdk/js/v5/best-practices/
+  - { type: DOMAIN-SUFFIX, value: stripe.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: stripe.network, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: stripecdn.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: link.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: paypal.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: paypalobjects.com, target: 10006 }
+  - { type: DOMAIN, value: maps.googleapis.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: auth0.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: auth0cdn.net, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: workos.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: workoscdn.com, target: 10006 }
+  - { type: DOMAIN, value: workos.imgix.net, target: 10006 }
+  - { type: DOMAIN, value: accounts.google.com, target: 10006 }
+  - { type: DOMAIN, value: oauth2.googleapis.com, target: 10006 }
+  - { type: DOMAIN, value: login.microsoftonline.com, target: 10006 }
+  - { type: DOMAIN, value: login.live.com, target: 10006 }
+  - { type: DOMAIN, value: appleid.apple.com, target: 10006 }
+
+  # 5. 验证码、功能开关、资源和客户端依赖，优先于大陆/海外通用分类。
+  # 只列已知共享服务，不把整个 cloudflare.com、google.com 或云厂商网段包进来。
+  # https://help.openai.com/en/articles/9247338
+  - { type: DOMAIN, value: challenges.cloudflare.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: arkoselabs.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: hcaptcha.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: recaptcha.net, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: statsig.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: statsigapi.net, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: featuregates.org, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: featureassets.org, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: intercom.io, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: intercomcdn.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: ct.sendgrid.net, target: 10006 }
+  - { type: DOMAIN, value: cdn.openaimerge.com, target: 10006 }
+  - { type: DOMAIN, value: humb.apple.com, target: 10006 }
+  - { type: DOMAIN, value: o207216.ingest.sentry.io, target: 10006 }
+  - { type: DOMAIN, value: o33249.ingest.sentry.io, target: 10006 }
+  - { type: DOMAIN, value: rum.browser-intake-datadoghq.com, target: 10006 }
+  - { type: DOMAIN-SUFFIX, value: prodregistryv2.org, target: 10006 }
+  - { type: DOMAIN, value: chatgpt.livekit.cloud, target: 10006 }
+  - { type: DOMAIN, value: host.livekit.cloud, target: 10006 }
+  - { type: DOMAIN, value: turn.livekit.cloud, target: 10006 }
+
+  # 6. 地域分流。优先匹配域名，避免已知海外域名落入本地 GEOIP 解析。
+  # https://github.com/MetaCubeX/meta-rules-dat
+  # 依赖本机 GeoSite.dat / Country.mmdb；这些文件不会自动更新。
+  - { type: GEOSITE, value: private, target: DIRECT }
+  - { type: GEOSITE, value: cn, target: DIRECT }
+  - { type: GEOSITE, value: geolocation-!cn, target: 10003 }
+  - { type: IP-CIDR, value: 10.0.0.0/8, target: DIRECT }
+  - { type: IP-CIDR, value: 172.16.0.0/12, target: DIRECT }
+  - { type: IP-CIDR, value: 192.168.0.0/16, target: DIRECT }
+  - { type: GEOIP, value: CN, target: DIRECT }

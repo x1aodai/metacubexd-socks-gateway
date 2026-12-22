@@ -14,6 +14,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { chmod, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'yaml'
 import {
   gatewayGroupName,
@@ -21,6 +22,7 @@ import {
   gatewayRuntimeNodeName,
   generateGatewayConfig,
 } from './gateway-config'
+import { parseRoutingRules, routingTargets } from './gateway-routing'
 import {
   createInitialGatewayStateV2,
   GATEWAY_PORTS,
@@ -111,7 +113,7 @@ export interface GatewayManagerOptions {
   now?: () => number
   verifyListener?: (
     port: number,
-    credential: Pick<StoredGatewayCredential, 'username' | 'password'>,
+    credential?: Pick<StoredGatewayCredential, 'username' | 'password'>,
   ) => Promise<boolean>
 }
 
@@ -195,6 +197,8 @@ export interface GatewayManager {
       enabled?: boolean
       credentialIds?: string[]
       hops?: GatewayHop[]
+      routeMode?: 'chain' | 'rules'
+      authMode?: 'password' | 'none'
     },
   ) => Promise<GatewayPort>
   listCredentials: () => Promise<GatewayCredential[]>
@@ -260,6 +264,16 @@ export function createGatewayManager(
   let supervisor: MihomoSupervisor | undefined
   let tail: Promise<unknown> = Promise.resolve()
   let bootstrapped = false
+
+  async function readRoutingRules() {
+    try {
+      return parseRoutingRules(
+        await readFile(join(options.dataDir, 'routing-rules.yaml'), 'utf8'),
+      )
+    } catch {
+      throw new GatewayValidationError('invalid routing rules file')
+    }
+  }
 
   function transaction<T>(fn: () => Promise<T>): Promise<T> {
     const result = tail.then(fn, fn)
@@ -657,6 +671,33 @@ export function createGatewayManager(
         baseContent ?? previousActive.content,
         next,
       )
+      if (
+        reason === 'subscription.sync' &&
+        previousActive.exists &&
+        supervisor.getState().status === 'running'
+      ) {
+        let activeConfig: unknown
+        try {
+          activeConfig = parse(previousActive.content)
+        } catch {
+          // A damaged active file must take the normal repair path.
+        }
+        if (isRecord(activeConfig)) {
+          // Only these two fields are injected by the supervisor before spawn.
+          delete activeConfig['external-controller']
+          delete activeConfig.secret
+          if (
+            isDeepStrictEqual(activeConfig, parse(candidate)) &&
+            (await waitForVerification(next))
+          ) {
+            next.lastError = undefined
+            stateWriteStarted = true
+            await persistState(next)
+            await audit(reason, { kernelRestarted: false }).catch(() => {})
+            return
+          }
+        }
+      }
       await atomicWrite(candidatePath, candidate)
       const validation = await supervisor.validate(candidatePath)
       if (!validation.valid)
@@ -829,7 +870,8 @@ export function createGatewayManager(
                 .map((id) => credentials.get(id))
                 .find((item) => item?.enabled)
               return Boolean(
-                credential && (await verifyListener(port.port, credential)),
+                (port.authMode === 'none' || credential) &&
+                (await verifyListener(port.port, port.authMode === 'none' ? undefined : credential)),
               )
             }),
         )
@@ -882,6 +924,17 @@ export function createGatewayManager(
     reapply() {
       return transaction(async () => {
         const current = cloneState(await loadV2State())
+        if (current.ports.some((port) => port.routeMode === 'rules')) {
+          try {
+            current.routingRules = await readRoutingRules()
+          } catch (error) {
+            await audit('gateway.apply.failed', {
+              reason: 'gateway.reapply',
+              errorCode: 'VALIDATION_FAILED',
+            }).catch(() => {})
+            throw error
+          }
+        }
         await apply(current, 'gateway.reapply')
       })
     },
@@ -952,7 +1005,7 @@ export function createGatewayManager(
           const credential = port.credentialIds
             .map((id) => credentials.get(id))
             .find((item) => item?.enabled)
-          if (!credential)
+          if (!credential && port.authMode !== 'none')
             return {
               ...base,
               health: 'unhealthy',
@@ -960,7 +1013,7 @@ export function createGatewayManager(
               errorCode: 'NO_ENABLED_CREDENTIAL',
             }
           try {
-            const reachable = await verifyListener(port.port, credential)
+            const reachable = await verifyListener(port.port, port.authMode === 'none' ? undefined : credential)
             return {
               ...base,
               health: reachable ? 'healthy' : 'unhealthy',
@@ -1004,6 +1057,24 @@ export function createGatewayManager(
         kernel?.status,
         controller.reachable && Boolean(controller.proxies),
       )
+      for (const port of state.ports.filter(
+        (item) => item.enabled && item.routeMode === 'rules',
+      )) {
+        const status = ports.find((item) => item.id === port.id)!
+        const exits = routingTargets(state.routingRules!).map((target) =>
+          ports.find((item) => item.port === target)!,
+        )
+        status.health =
+          !controller.reachable ||
+          listenerById.get(port.id)?.health !== 'healthy' ||
+          exits.some(
+            (exit) => exit.health === 'disabled' || exit.health === 'unhealthy',
+          )
+            ? 'unhealthy'
+            : exits.some((exit) => exit.health === 'unknown')
+              ? 'unknown'
+              : 'healthy'
+      }
       return {
         services: {
           agent: { state: 'running', health: 'healthy' },
@@ -1121,6 +1192,18 @@ export function createGatewayManager(
         if (input.credentialIds !== undefined)
           port.credentialIds = structuredClone(input.credentialIds)
         if (input.hops !== undefined) port.hops = structuredClone(input.hops)
+        if (input.authMode !== undefined) {
+          if (!['password', 'none'].includes(input.authMode))
+            throw new GatewayValidationError('invalid authentication mode')
+          port.authMode = input.authMode
+        }
+        if (input.routeMode !== undefined) {
+          if (!['chain', 'rules'].includes(input.routeMode))
+            throw new GatewayValidationError('invalid routing mode')
+          port.routeMode = input.routeMode
+          if (port.routeMode === 'rules' && !next.routingRules)
+            next.routingRules = await readRoutingRules()
+        }
         if (input.enabled !== true)
           disablePortWithoutEnabledCredential(next, port)
         await apply(next, 'port.update')
@@ -1614,7 +1697,17 @@ function calculateNodeImpact(
 ): GatewayNodeImpact {
   return {
     affectedPortIds: state.ports
-      .filter((port) => port.hops.some((hop) => hop.nodeIds.includes(id)))
+      .filter(
+        (port) =>
+          port.hops.some((hop) => hop.nodeIds.includes(id)) ||
+          (port.routeMode === 'rules' &&
+            state.routingRules &&
+            routingTargets(state.routingRules).some((target) =>
+              state.ports
+                .find((exit) => exit.port === target)
+                ?.hops.some((hop) => hop.nodeIds.includes(id)),
+            )),
+      )
       .map(({ id: portId }) => portId),
   }
 }
@@ -1630,7 +1723,8 @@ function removeNodeReferences(
         nodeIds: hop.nodeIds.filter((id) => !nodeIds.has(id)),
       }))
       .filter((hop) => hop.nodeIds.length > 0)
-    if (port.hops.length === 0) port.enabled = false
+    if (port.hops.length === 0 && port.routeMode !== 'rules')
+      port.enabled = false
   }
 }
 
@@ -1735,7 +1829,7 @@ function disablePortWithoutEnabledCredential(
   state: GatewayStateV2,
   port: GatewayPort,
 ): void {
-  if (!port.enabled) return
+  if (!port.enabled || port.authMode === 'none') return
   const enabledCredentialIds = new Set(
     state.credentials.filter(({ enabled }) => enabled).map(({ id }) => id),
   )
@@ -1807,12 +1901,13 @@ function redact(value: unknown): unknown {
 
 async function verifySocksAuthentication(
   port: number,
-  credential: Pick<StoredCredential, 'username' | 'password'>,
+  credential?: Pick<StoredCredential, 'username' | 'password'>,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = connect({ host: '127.0.0.1', port })
     let stage: 'method' | 'auth' = 'method'
     let settled = false
+    let received = Buffer.alloc(0)
     const done = (result: boolean) => {
       if (settled) return
       settled = true
@@ -1820,15 +1915,19 @@ async function verifySocksAuthentication(
       resolve(result)
     }
     socket.setTimeout(750)
-    socket.once('connect', () => socket.write(Buffer.from([0x05, 0x01, 0x02])))
-    socket.on('data', (data) => {
+    socket.once('connect', () => socket.write(Buffer.from([0x05, 0x01, credential ? 0x02 : 0x00])))
+    socket.on('data', (data: Buffer) => {
+      received = Buffer.concat([received, data])
+      if (received.length < 2) return
       if (stage === 'method') {
-        if (data.length < 2 || data[0] !== 0x05 || data[1] !== 0x02)
+        if (!credential) return done(received[0] === 0x05 && received[1] === 0x00)
+        if (received[0] !== 0x05 || received[1] !== 0x02)
           return done(false)
         const username = Buffer.from(credential.username, 'utf8')
         const password = Buffer.from(credential.password, 'utf8')
         if (username.length > 255 || password.length > 255) return done(false)
         stage = 'auth'
+        received = Buffer.alloc(0)
         socket.write(
           Buffer.concat([
             Buffer.from([0x01, username.length]),
@@ -1839,7 +1938,7 @@ async function verifySocksAuthentication(
         )
         return
       }
-      done(data.length >= 2 && data[0] === 0x01 && data[1] === 0x00)
+      done(received[0] === 0x01 && received[1] === 0x00)
     })
     socket.once('timeout', () => done(false))
     socket.once('error', () => done(false))

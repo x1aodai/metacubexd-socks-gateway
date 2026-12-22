@@ -94,7 +94,9 @@ export function useGatewayApi() {
       ),
     updatePort: (
       id: number,
-      body: Partial<Pick<GatewayPort, 'enabled' | 'credentialIds' | 'hops'>>,
+      body: Partial<
+        Pick<GatewayPort, 'enabled' | 'credentialIds' | 'hops' | 'routeMode' | 'authMode'>
+      >,
     ) =>
       parseJson<GatewayPort>(
         client.put(`${gatewayPath}/ports/${id}`, mutationOptions(body)),

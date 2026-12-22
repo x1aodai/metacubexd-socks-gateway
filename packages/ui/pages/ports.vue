@@ -54,6 +54,7 @@ function portHealth(port: GatewayPort): GatewayHealth {
 }
 
 function configuredRoute(port: GatewayPort): string {
+  if (port.routeMode === 'rules') return '按自定义域名和 IP 规则选择出口'
   if (port.hops.length === 0) return '未配置链路'
   return port.hops
     .map((hop, index) => `${index + 1}. ${modeLabels[hop.mode]}`)
@@ -63,6 +64,7 @@ function configuredRoute(port: GatewayPort): string {
 function activeRoute(port: GatewayPort): string {
   const current = statusByPortId.value.get(port.id)
   if (!port.enabled) return '端口已停用'
+  if (port.routeMode === 'rules') return '按请求匹配规则；出口状态见对应端口'
   if (!current?.hops.length) return '等待运行状态'
   return current.hops
     .map((hop) =>
@@ -156,8 +158,7 @@ onUnmounted(() => {
             端口
           </h1>
           <p class="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-            固定管理
-            10001–10010。每个端口独立绑定账号，并配置一跳或两跳出站链路。
+            10001–10010 均支持 HTTP / SOCKS5。每个端口独立设置认证，选择固定链路或规则分流。
           </p>
         </div>
         <button
@@ -213,7 +214,7 @@ onUnmounted(() => {
       正在读取端口配置…
     </div>
 
-    <section v-else class="mt-6 grid gap-3" aria-label="固定 SOCKS 端口">
+    <section v-else class="mt-6 grid gap-3" aria-label="固定 HTTP / SOCKS5 端口">
       <article
         v-for="port in ports"
         :key="port.id"
@@ -240,8 +241,14 @@ onUnmounted(() => {
           <div>
             <p class="text-xs font-semibold text-slate-500">账号与配置</p>
             <p class="mt-1 text-sm font-bold text-slate-900">
-              {{ port.credentialIds.length }} 个账号 ·
-              {{ port.hops.length === 0 ? '无跳点' : `${port.hops.length} 跳` }}
+              {{ port.authMode === 'none' ? '免认证' : `${port.credentialIds.length} 个账号` }} ·
+              {{
+                port.routeMode === 'rules'
+                  ? '规则分流'
+                  : port.hops.length === 0
+                    ? '无跳点'
+                    : `${port.hops.length} 跳`
+              }}
             </p>
             <p class="mt-1 text-xs text-slate-600">
               {{ configuredRoute(port) }}

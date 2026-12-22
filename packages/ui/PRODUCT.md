@@ -13,6 +13,8 @@ bind accounts, choose a route or identify a failed listener.
 - Bind one account to several ports or several accounts to one port.
 - Maintain a small node pool through manual imports and subscriptions.
 - Explicitly choose one-hop or two-hop routing per port.
+- Or choose rule routing, reusing another port's chain and maintaining the shared
+  routing-rules.yaml file. Explicit rules may use DIRECT; failed exits reject.
 - Choose manual, automatic-best or failover behavior for each Hop.
 - See whether configuration applied and which node is currently active.
 - Recover safely from an invalid change without losing the last working state.
@@ -74,3 +76,5 @@ gateway job without weakening the fixed network contract.
 - Dense identifiers and port numbers remain selectable and legible.
 
 Visual and interaction rules live in [DESIGN.md](./DESIGN.md).
+
+- Port authentication defaults to username/password. Explicit anonymous mode retains bindings for switching back and permits activation without credentials; management authentication is independent.
